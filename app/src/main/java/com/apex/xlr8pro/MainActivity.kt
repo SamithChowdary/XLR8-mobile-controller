@@ -69,8 +69,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     companion object {
         private const val TARGET_IP = "192.168.4.1"
         private const val TARGET_PORT = 80
-        private const val TARGET_SSID = "apex_team"
-        private const val TARGET_PASS = "teamapex"
+        private const val TARGET_SSID = "team_apex"
+        private const val TARGET_PASS = "apexteam"
         private const val SEND_INTERVAL_MS = 50L
         private const val PERMISSION_REQ_CODE = 101
     }
