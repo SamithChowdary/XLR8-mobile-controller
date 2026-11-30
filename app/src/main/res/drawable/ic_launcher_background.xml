@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep Carbon Dark Base -->
+    <path
+        android:fillColor="#0B0E14"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle Dark Telemetry Grid Accent -->
+    <path
+        android:fillColor="#141923"
+        android:pathData="M0,0 L108,0 L108,36 L0,52 Z" />
+    <!-- Racing Crimson & Cyan Under-Glow Stripes -->
+    <path
+        android:fillColor="#FF1E27"
+        android:pathData="M18,74 L90,74 L86,78 L22,78 Z" />
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M26,81 L82,81 L79,83.5 L29,83.5 Z" />
+</vector>
