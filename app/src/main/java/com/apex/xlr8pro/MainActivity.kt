@@ -402,7 +402,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val currentSsid = getCurrentWifiSsid()
         if (currentSsid == TARGET_SSID) {
-            bindExistingWifiNetwork(cm)
+            bindActiveWifiDirectly(cm)
             return
         }
 
@@ -454,20 +454,41 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun bindExistingWifiNetwork(cm: ConnectivityManager) {
-        @Suppress("DEPRECATION")
-        for (network in cm.allNetworks) {
-            val caps = cm.getNetworkCapabilities(network)
-            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+    private fun bindActiveWifiDirectly(cm: ConnectivityManager) {
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+
+        networkCallback?.let {
+            try { cm.unregisterNetworkCallback(it) } catch (_: Exception) {}
+        }
+
+        networkCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
                 boundNetwork = network
                 cm.bindProcessToNetwork(network)
                 setupUdpSocket(network)
-                isConnected = true
-                updateConnectionUI(true, TARGET_SSID)
-                return
+                runOnUiThread {
+                    isConnected = true
+                    updateConnectionUI(true, TARGET_SSID)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                handleNetworkLost()
             }
         }
-        updateConnectionUI(false, "VERIFY WIFI: $TARGET_SSID")
+        cm.registerNetworkCallback(request, networkCallback!!)
+
+        netExecutor.execute {
+            try {
+                if (udpSocket == null) {
+                    udpSocket = DatagramSocket().apply { broadcast = true }
+                }
+            } catch (_: Exception) {}
+        }
+        isConnected = true
+        updateConnectionUI(true, TARGET_SSID)
     }
 
     private fun setupUdpSocket(network: Network) {
