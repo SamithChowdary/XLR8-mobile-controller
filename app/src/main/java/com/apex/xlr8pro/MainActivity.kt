@@ -61,6 +61,7 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -79,6 +80,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var steeringValue = 0.0f
     @Volatile private var isConnected = false
     @Volatile private var isEmergencyStopped = false
+    @Volatile private var isTouchMode = false
 
     private var udpSocket: DatagramSocket? = null
     private var boundNetwork: Network? = null
@@ -97,11 +99,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var ssidText: TextView
     private lateinit var telemetryText: TextView
     private lateinit var steeringGauge: SteeringTelemetryGauge
+    private lateinit var modeBtn: Button
     private lateinit var connectBtn: Button
     private lateinit var disconnectBtn: Button
+
+    // Mode 1 (Tilt) views
+    private lateinit var tiltControlsContainer: LinearLayout
     private lateinit var estopBtn: EmergencyStopView
     private lateinit var reverseBtn: RacingPedalView
     private lateinit var accelBtn: RacingPedalView
+
+    // Mode 2 (Touch Left Pedals: Brake Left, Accel Right + Right Steering Wheel) views
+    private lateinit var touchControlsContainer: LinearLayout
+    private lateinit var touchEstopBtn: EmergencyStopView
+    private lateinit var touchReverseBtn: RacingPedalView
+    private lateinit var touchAccelBtn: RacingPedalView
+    private lateinit var touchSteerPad: TouchSteeringPadView
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -166,7 +179,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
         }
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -204,7 +217,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val statusCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f)
         }
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -239,7 +252,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val btnCol = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.55f)
+        }
+        modeBtn = Button(this).apply {
+            text = "MODE: TILT"
+            setTextColor(Color.parseColor("#00E5FF"))
+            textSize = 12f
+            letterSpacing = 0.05f
+            typeface = Typeface.DEFAULT_BOLD
+            background = createMetallicButtonDrawable("#1A2636", "#101822", "#00E5FF", 14f)
+            setPadding(22, 10, 22, 10)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = 12 }
+            setOnClickListener { toggleControlMode() }
         }
         connectBtn = Button(this).apply {
             text = "CONNECT"
@@ -248,11 +275,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             letterSpacing = 0.05f
             typeface = Typeface.DEFAULT_BOLD
             background = createMetallicButtonDrawable("#00FF88", "#00B85C", "#80FFCC", 14f)
-            setPadding(28, 10, 28, 10)
+            setPadding(24, 10, 24, 10)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { rightMargin = 14 }
+            ).apply { rightMargin = 12 }
             setOnClickListener { connectToApexWifi() }
         }
         disconnectBtn = Button(this).apply {
@@ -262,9 +289,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             letterSpacing = 0.05f
             typeface = Typeface.DEFAULT_BOLD
             background = createMetallicButtonDrawable("#2B3445", "#19202B", "#4F5E7A", 14f)
-            setPadding(24, 10, 24, 10)
+            setPadding(20, 10, 20, 10)
             setOnClickListener { disconnectFromCar() }
         }
+        btnCol.addView(modeBtn)
         btnCol.addView(connectBtn)
         btnCol.addView(disconnectBtn)
 
@@ -306,7 +334,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         centerHud.addView(telemetryText)
         mainLayout.addView(centerHud)
 
-        val bottomControls = LinearLayout(this).apply {
+        // ==========================================
+        // MODE 1: TILT STEERING + SPLIT PEDALS
+        // ==========================================
+        tiltControlsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
             layoutParams = LinearLayout.LayoutParams(
@@ -326,25 +357,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             accentColor = Color.parseColor("#FF9100")
         ).apply {
             layoutParams = LinearLayout.LayoutParams(0, 255, 1.25f)
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        isEmergencyStopped = false
-                        throttleState = -10
-                        isPressedState = true
-                        vibratePulse(30)
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        throttleState = 0
-                        isPressedState = false
-                        val gy = if (abs(steeringValue) < 0.35f) 0f else steeringValue
-                        sendUdpPacket(String.format(Locale.US, "0,%.1f,0", gy))
-                        true
-                    }
-                    else -> false
-                }
-            }
+            setOnTouchListener { _, event -> handlePedalTouch(event, -10, this) }
         }
 
         estopBtn = EmergencyStopView(this).apply {
@@ -366,34 +379,141 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             accentColor = Color.parseColor("#00E676")
         ).apply {
             layoutParams = LinearLayout.LayoutParams(0, 255, 1.25f)
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        isEmergencyStopped = false
-                        throttleState = 10
-                        isPressedState = true
-                        vibratePulse(30)
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        throttleState = 0
-                        isPressedState = false
-                        val gy = if (abs(steeringValue) < 0.35f) 0f else steeringValue
-                        sendUdpPacket(String.format(Locale.US, "0,%.1f,0", gy))
-                        true
-                    }
-                    else -> false
+            setOnTouchListener { _, event -> handlePedalTouch(event, 10, this) }
+        }
+
+        tiltControlsContainer.addView(reverseBtn)
+        tiltControlsContainer.addView(estopBtn)
+        tiltControlsContainer.addView(accelBtn)
+        mainLayout.addView(tiltControlsContainer)
+
+        // ==========================================
+        // MODE 2: LEFT PEDALS (BRAKE LEFT, ACCEL RIGHT) + RIGHT DR. DRIVING WHEEL
+        // ==========================================
+        touchControlsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val leftPedalGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            layoutParams = LinearLayout.LayoutParams(0, 275, 1.45f)
+        }
+
+        touchReverseBtn = RacingPedalView(
+            context = this,
+            mainLabel = "BRAKE / REV",
+            subLabel = "GX -10",
+            idleTopColor = Color.parseColor("#252C3A"),
+            idleBottomColor = Color.parseColor("#131720"),
+            activeTopColor = Color.parseColor("#FFAB00"),
+            activeBottomColor = Color.parseColor("#D55B00"),
+            accentColor = Color.parseColor("#FF9100")
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 235, 1f)
+            setOnTouchListener { _, event -> handlePedalTouch(event, -10, this) }
+        }
+
+        touchAccelBtn = RacingPedalView(
+            context = this,
+            mainLabel = "ACCEL",
+            subLabel = "GX +10",
+            idleTopColor = Color.parseColor("#1A2B24"),
+            idleBottomColor = Color.parseColor("#0F1A15"),
+            activeTopColor = Color.parseColor("#00FF88"),
+            activeBottomColor = Color.parseColor("#00A854"),
+            accentColor = Color.parseColor("#00E676")
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 275, 1f)
+            setOnTouchListener { _, event -> handlePedalTouch(event, 10, this) }
+        }
+
+        // Brake on left, Accelerator to its right
+        leftPedalGroup.addView(touchReverseBtn)
+        leftPedalGroup.addView(touchAccelBtn)
+
+        touchEstopBtn = EmergencyStopView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 215, 0.75f).apply {
+                leftMargin = 16
+                rightMargin = 16
+            }
+            setOnClickListener { triggerEmergencyStop() }
+        }
+
+        touchSteerPad = TouchSteeringPadView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 310, 1.3f)
+            onSteerChanged = { newSteer ->
+                if (isTouchMode) {
+                    steeringValue = newSteer
+                    val displaySteer = if (abs(steeringValue) < 0.35f) 0f else steeringValue
+                    steeringGauge.updateSteering(displaySteer)
                 }
             }
         }
 
-        bottomControls.addView(reverseBtn)
-        bottomControls.addView(estopBtn)
-        bottomControls.addView(accelBtn)
-        mainLayout.addView(bottomControls)
+        touchControlsContainer.addView(leftPedalGroup)
+        touchControlsContainer.addView(touchEstopBtn)
+        touchControlsContainer.addView(touchSteerPad)
+        mainLayout.addView(touchControlsContainer)
 
         root.addView(mainLayout)
         setContentView(root)
+    }
+
+    private fun handlePedalTouch(event: MotionEvent, targetThrottle: Int, view: RacingPedalView): Boolean {
+        return when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                isEmergencyStopped = false
+                throttleState = targetThrottle
+                view.isPressedState = true
+                vibratePulse(30)
+                true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                throttleState = 0
+                view.isPressedState = false
+                val gy = if (abs(steeringValue) < 0.35f) 0f else steeringValue
+                sendUdpPacket(String.format(Locale.US, "0,%.1f,0", gy))
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun toggleControlMode() {
+        isTouchMode = !isTouchMode
+
+        throttleState = 0
+        steeringValue = 0f
+        filteredSteering = 0f
+        reverseBtn.isPressedState = false
+        accelBtn.isPressedState = false
+        touchReverseBtn.isPressedState = false
+        touchAccelBtn.isPressedState = false
+        touchSteerPad.resetCenter()
+        steeringGauge.updateSteering(0f)
+        sendUdpPacket("0,0.0,0")
+        vibratePulse(40)
+
+        if (isTouchMode) {
+            modeBtn.text = "MODE: TOUCH"
+            modeBtn.setTextColor(Color.parseColor("#00FF88"))
+            modeBtn.background = createMetallicButtonDrawable("#142B22", "#0B1A14", "#00FF88", 14f)
+            tiltControlsContainer.visibility = View.GONE
+            touchControlsContainer.visibility = View.VISIBLE
+        } else {
+            modeBtn.text = "MODE: TILT"
+            modeBtn.setTextColor(Color.parseColor("#00E5FF"))
+            modeBtn.background = createMetallicButtonDrawable("#1A2636", "#101822", "#00E5FF", 14f)
+            touchControlsContainer.visibility = View.GONE
+            tiltControlsContainer.visibility = View.VISIBLE
+        }
     }
 
     private fun connectToApexWifi() {
@@ -540,7 +660,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         throttleState = 0
         reverseBtn.isPressedState = false
         accelBtn.isPressedState = false
+        touchReverseBtn.isPressedState = false
+        touchAccelBtn.isPressedState = false
         estopBtn.pulseTrigger()
+        touchEstopBtn.pulseTrigger()
         vibratePulse(180)
         telemetryText.text = "EMERGENCY STOP // 0,0,0 (x20)"
         telemetryText.setTextColor(Color.parseColor("#FF5252"))
@@ -583,6 +706,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
+        if (isTouchMode) return
         if (event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
 
         val x = event.values[0]
@@ -878,6 +1002,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             strokeWidth = 18f
             strokeCap = Paint.Cap.ROUND
         }
+        private val needleLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            strokeWidth = 6f
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val pipGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
+        }
+        private val pipCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+        }
         private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#607D8B")
             strokeWidth = 3f
@@ -928,6 +1063,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
             glowArcPaint.color = arcColor
             activeArcPaint.color = arcColor
+            pipGlowPaint.color = arcColor
 
             if (abs(sweepAngle) > 0.5f) {
                 canvas.drawArc(arcBounds, 270f, sweepAngle, false, glowArcPaint)
@@ -949,6 +1085,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 )
             }
 
+            val needleAngleDeg = 270.0 + sweepAngle
+            val needleRad = Math.toRadians(needleAngleDeg)
+            val pipX = (cx + radius * cos(needleRad)).toFloat()
+            val pipY = (cy + radius * sin(needleRad)).toFloat()
+            val needleInnerX = (cx + (radius - 26f) * cos(needleRad)).toFloat()
+            val needleInnerY = (cy + (radius - 26f) * sin(needleRad)).toFloat()
+            val needleOuterX = (cx + (radius + 26f) * cos(needleRad)).toFloat()
+            val needleOuterY = (cy + (radius + 26f) * sin(needleRad)).toFloat()
+
+            canvas.drawLine(needleInnerX, needleInnerY, needleOuterX, needleOuterY, needleLinePaint)
+            canvas.drawCircle(pipX, pipY, 15f, pipGlowPaint)
+            canvas.drawCircle(pipX, pipY, 8.5f, pipCorePaint)
+
             val dirLabel = when {
                 steer < -0.35f -> "LEFT"
                 steer > 0.35f -> "RIGHT"
@@ -960,7 +1109,201 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 height - 46f,
                 valueTextPaint
             )
-            canvas.drawText("TILT STEERING TELEMETRY", cx, height - 14f, subLabelPaint)
+            canvas.drawText("STEERING TELEMETRY", cx, height - 14f, subLabelPaint)
+        }
+    }
+
+    // ==========================================
+    // DR. DRIVING STYLE ROTARY STEERING WHEEL
+    // ==========================================
+    private class TouchSteeringPadView(context: Context) : View(context) {
+        var onSteerChanged: ((Float) -> Unit)? = null
+        private var currentSteer = 0f
+        private var wheelAngleDeg = 0f
+        private var lastTouchAngleDeg = 0f
+        private var isTouching = false
+
+        companion object {
+            private const val MAX_LOCK_DEG = 135f
+        }
+
+        private val rimGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 34f
+            maskFilter = BlurMaskFilter(18f, BlurMaskFilter.Blur.NORMAL)
+        }
+        private val tireRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 30f
+            color = Color.parseColor("#181E29")
+        }
+        private val rimHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.parseColor("#455A64")
+        }
+        private val gripNotchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 32f
+            color = Color.parseColor("#252F40")
+        }
+        private val topMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 32f
+            color = Color.parseColor("#FF1E27")
+        }
+        private val spokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#222B3A")
+            strokeWidth = 24f
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val spokeTrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#00E5FF")
+            strokeWidth = 4f
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val hubOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#121721")
+        }
+        private val hubRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            color = Color.parseColor("#00E5FF")
+        }
+        private val hubTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 20f
+            letterSpacing = 0.08f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT_BOLD, Typeface.ITALIC)
+        }
+        private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#00E5FF")
+            textSize = 15f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.MONOSPACE
+        }
+
+        init {
+            setLayerType(LAYER_TYPE_SOFTWARE, null)
+        }
+
+        fun resetCenter() {
+            currentSteer = 0f
+            wheelAngleDeg = 0f
+            isTouching = false
+            invalidate()
+        }
+
+        private fun computeTouchAngle(x: Float, y: Float): Float {
+            val cx = width / 2f
+            val cy = height / 2f
+            return Math.toDegrees(atan2((y - cy).toDouble(), (x - cx).toDouble())).toFloat()
+        }
+
+        private fun normalizeDeltaAngle(delta: Float): Float {
+            var d = delta
+            while (d > 180f) d -= 360f
+            while (d < -180f) d += 360f
+            return d
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    isTouching = true
+                    lastTouchAngleDeg = computeTouchAngle(event.x, event.y)
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val currentTouchAngle = computeTouchAngle(event.x, event.y)
+                    val delta = normalizeDeltaAngle(currentTouchAngle - lastTouchAngleDeg)
+                    lastTouchAngleDeg = currentTouchAngle
+
+                    wheelAngleDeg = (wheelAngleDeg + delta).coerceIn(-MAX_LOCK_DEG, MAX_LOCK_DEG)
+                    val rawSteer = (wheelAngleDeg / MAX_LOCK_DEG) * 10f
+                    val stepped = (Math.round(rawSteer * 10f) / 10f)
+
+                    if (stepped != currentSteer) {
+                        currentSteer = stepped
+                        onSteerChanged?.invoke(currentSteer)
+                    }
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isTouching = false
+                    wheelAngleDeg = 0f
+                    currentSteer = 0f
+                    onSteerChanged?.invoke(0f)
+                    invalidate()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = (min(width, height) / 2f - 24f).coerceAtLeast(40f)
+            val rimBounds = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+
+            val activeColor = when {
+                abs(currentSteer) < 0.35f -> Color.parseColor("#00E5FF")
+                currentSteer < 0 -> Color.parseColor("#FFAB00")
+                else -> Color.parseColor("#00FF88")
+            }
+
+            canvas.save()
+            canvas.rotate(wheelAngleDeg, cx, cy)
+
+            // Outer neon halo when gripped
+            if (isTouching) {
+                rimGlowPaint.color = activeColor
+                canvas.drawCircle(cx, cy, radius, rimGlowPaint)
+            }
+
+            // Main steering wheel rim
+            canvas.drawCircle(cx, cy, radius, tireRimPaint)
+
+            // Left & right ergonomic thumb grip sections
+            canvas.drawArc(rimBounds, 155f, 50f, false, gripNotchPaint)
+            canvas.drawArc(rimBounds, -25f, 50f, false, gripNotchPaint)
+
+            // Top-center red racing stripe (like Dr. Driving / GT steering wheels)
+            canvas.drawArc(rimBounds, 263f, 14f, false, topMarkerPaint)
+
+            // Rim metallic edge highlights
+            canvas.drawCircle(cx, cy, radius + 15f, rimHighlightPaint)
+            canvas.drawCircle(cx, cy, radius - 15f, rimHighlightPaint)
+
+            // 3 Racing Spokes (Left, Right, Bottom)
+            val hubR = radius * 0.34f
+            val spokeAngles = floatArrayOf(180f, 0f, 90f)
+            for (deg in spokeAngles) {
+                val rad = Math.toRadians(deg.toDouble())
+                val sx = (cx + hubR * cos(rad)).toFloat()
+                val sy = (cy + hubR * sin(rad)).toFloat()
+                val ex = (cx + (radius - 12f) * cos(rad)).toFloat()
+                val ey = (cy + (radius - 12f) * sin(rad)).toFloat()
+                canvas.drawLine(sx, sy, ex, ey, spokePaint)
+                canvas.drawLine(sx, sy, ex, ey, spokeTrimPaint)
+            }
+
+            // Center Horn / Apex Hub
+            canvas.drawCircle(cx, cy, hubR, hubOuterPaint)
+            hubRingPaint.color = activeColor
+            canvas.drawCircle(cx, cy, hubR, hubRingPaint)
+
+            canvas.restore()
+
+            // Upright telemetry text inside the center hub
+            canvas.drawText("APEX", cx, cy - 2f, hubTextPaint)
+            valuePaint.color = activeColor
+            canvas.drawText(String.format(Locale.US, "%+.1f", currentSteer), cx, cy + 18f, valuePaint)
         }
     }
 
@@ -997,13 +1340,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             color = Color.argb(40, 255, 255, 255)
         }
         private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 36f
+            textSize = 28f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT_BOLD, Typeface.ITALIC)
         }
         private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 20f
-            letterSpacing = 0.15f
+            textSize = 17f
+            letterSpacing = 0.12f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.MONOSPACE
         }
@@ -1013,13 +1356,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val pad = 14f
-            val pressOffset = if (isPressedState) 6f else 0f
+            val pad = 8f
+            val pressOffset = if (isPressedState) 5f else 0f
             val rect = RectF(pad, pad + pressOffset, width - pad, height - pad)
 
             if (isPressedState) {
                 glowPaint.color = accentColor
-                canvas.drawRoundRect(rect, 28f, 28f, glowPaint)
+                canvas.drawRoundRect(rect, 22f, 22f, glowPaint)
             }
 
             val topCol = if (isPressedState) activeTopColor else idleTopColor
@@ -1027,24 +1370,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             bodyPaint.shader = LinearGradient(
                 0f, rect.top, 0f, rect.bottom, topCol, botCol, Shader.TileMode.CLAMP
             )
-            canvas.drawRoundRect(rect, 28f, 28f, bodyPaint)
+            canvas.drawRoundRect(rect, 22f, 22f, bodyPaint)
 
             borderPaint.color = if (isPressedState) Color.WHITE else accentColor
-            canvas.drawRoundRect(rect, 28f, 28f, borderPaint)
-            canvas.drawLine(rect.left + 26f, rect.top + 3f, rect.right - 26f, rect.top + 3f, bevelPaint)
+            canvas.drawRoundRect(rect, 22f, 22f, borderPaint)
+            canvas.drawLine(rect.left + 20f, rect.top + 3f, rect.right - 20f, rect.top + 3f, bevelPaint)
 
-            val slotW = width * 0.42f
+            val slotW = width * 0.45f
             val leftSlot = (width - slotW) / 2f
             for (i in 0..2) {
-                val yTop = rect.top + 24f + i * 11f
-                canvas.drawRoundRect(RectF(leftSlot, yTop, leftSlot + slotW, yTop + 5f), 3f, 3f, gripPaint)
+                val yTop = rect.top + 20f + i * 10f
+                canvas.drawRoundRect(RectF(leftSlot, yTop, leftSlot + slotW, yTop + 4f), 3f, 3f, gripPaint)
             }
 
             titlePaint.color = if (isPressedState) Color.parseColor("#080C10") else Color.WHITE
             subPaint.color = if (isPressedState) Color.parseColor("#080C10") else accentColor
 
-            canvas.drawText(mainLabel, width / 2f, rect.centerY() + 14f, titlePaint)
-            canvas.drawText(subLabel, width / 2f, rect.bottom - 26f, subPaint)
+            canvas.drawText(mainLabel, width / 2f, rect.centerY() + 12f, titlePaint)
+            canvas.drawText(subLabel, width / 2f, rect.bottom - 18f, subPaint)
         }
     }
 
@@ -1065,14 +1408,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 30f
+            textSize = 26f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
         private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FFCDD2")
-            textSize = 17f
-            letterSpacing = 0.12f
+            textSize = 15f
+            letterSpacing = 0.1f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.MONOSPACE
         }
@@ -1091,11 +1434,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val pad = 16f
+            val pad = 12f
             val rect = RectF(pad, pad, width - pad, height - pad)
 
             glowPaint.alpha = if (isFlashing) 255 else 150
-            canvas.drawRoundRect(rect, 34f, 34f, glowPaint)
+            canvas.drawRoundRect(rect, 30f, 30f, glowPaint)
 
             bodyPaint.shader = LinearGradient(
                 0f, rect.top, 0f, rect.bottom,
@@ -1103,10 +1446,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 Color.parseColor("#7F0000"),
                 Shader.TileMode.CLAMP
             )
-            canvas.drawRoundRect(rect, 34f, 34f, bodyPaint)
+            canvas.drawRoundRect(rect, 30f, 30f, bodyPaint)
 
             canvas.save()
-            val clipPath = Path().apply { addRoundRect(rect, 34f, 34f, Path.Direction.CW) }
+            val clipPath = Path().apply { addRoundRect(rect, 30f, 30f, Path.Direction.CW) }
             canvas.clipPath(clipPath)
             var x = -height.toFloat()
             while (x < width + height) {
@@ -1122,11 +1465,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
             canvas.restore()
 
-            canvas.drawRoundRect(rect, 34f, 34f, ringPaint)
+            canvas.drawRoundRect(rect, 30f, 30f, ringPaint)
 
             canvas.drawText("EMERGENCY", width / 2f, rect.centerY() - 6f, textPaint)
-            canvas.drawText("STOP", width / 2f, rect.centerY() + 28f, textPaint)
-            canvas.drawText("KILL 0,0,0", width / 2f, rect.bottom - 20f, subPaint)
+            canvas.drawText("STOP", width / 2f, rect.centerY() + 24f, textPaint)
+            canvas.drawText("KILL 0,0,0", width / 2f, rect.bottom - 18f, subPaint)
         }
     }
 }
